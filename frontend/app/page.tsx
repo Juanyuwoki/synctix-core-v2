@@ -1,0 +1,1 @@
+import { UniversalCheckout } from '../components/universal-checkout'; export default function HomePage() { return <UniversalCheckout />; }

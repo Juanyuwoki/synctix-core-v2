@@ -1,0 +1,81 @@
+name: Deploy Infrastructure
+
+# Triggered on push to main. The OIDC role's trust policy only accepts
+# `refs/heads/main`, so other branches would fail at the AWS auth step anyway.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'iac/terraform/**'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+# OIDC token exchange requires id-token: write. contents: read is the
+# minimum needed to checkout the repo.
+permissions:
+  id-token: write
+  contents: read
+
+# Prevent two applies from racing on the same state. Never cancel an
+# in-flight apply -- that can leave Terraform state and AWS resources
+# out of sync.
+concurrency:
+  group: terraform-main
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: '1.9.8'
+  AWS_REGION: us-east-1
+  TF_WORKING_DIR: iac/terraform
+  TF_IN_AUTOMATION: 'true'
+  TF_INPUT: '0'
+
+jobs:
+  terraform:
+    name: Terraform apply
+    runs-on: ubuntu-latest
+
+    # Configure required reviewers on this Environment in GitHub
+    # (Settings -> Environments -> production) to get a human approval
+    # gate before the apply step runs.
+    environment: production
+
+    defaults:
+      run:
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOYER_ROLE_ARN }}
+          role-session-name: gha-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init
+        run: terraform init -input=false
+
+      - name: Terraform validate
+        run: terraform validate
+
+      - name: Terraform plan
+        run: terraform plan -input=false -out=tfplan -lock-timeout=5m
+
+      - name: Terraform apply
+        run: terraform apply -input=false -auto-approve -lock-timeout=5m tfplan

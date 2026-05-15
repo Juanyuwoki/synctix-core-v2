@@ -1,0 +1,1 @@
+@tailwind base; @tailwind components; @tailwind utilities; body { background: #08090d; color: white; font-family: var(--font-plex-sans), sans-serif; }
